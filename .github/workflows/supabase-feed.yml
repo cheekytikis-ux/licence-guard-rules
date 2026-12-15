@@ -1,0 +1,36 @@
+name: Mirror signed BeeBlock rules into private Supabase
+on:
+  push:
+    branches: [main]
+    paths: ['feed.txt', 'bbc.txt', 'categories.txt']
+  workflow_dispatch:
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: beebblock-private-rule-feed
+  cancel-in-progress: false
+jobs:
+  mirror:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish exact signed envelopes
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 - <<'PY' > "$RUNNER_TEMP/rules.json"
+          import base64, json
+          from pathlib import Path
+          print(json.dumps({f:base64.b64encode(Path(f).read_bytes()).decode('ascii') for f in ('feed.txt','bbc.txt','categories.txt')}))
+          PY
+          response=$(curl -fsS --max-time 20 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=beebblock-rule-feed-v1")
+          token=$(jq -er .value <<<"$response")
+          echo "::add-mask::$token"
+          curl -fsS --max-time 40 -H "Authorization: Bearer $token" -H 'Content-Type: application/json' --data-binary @"$RUNNER_TEMP/rules.json" 'https://kcohnwybuwizitjfilan.supabase.co/functions/v1/beebblock-rule-feed' | jq -e '.published == true'
+          rm -f "$RUNNER_TEMP/rules.json"
